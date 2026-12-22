@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AutoDL 算力监控</string>
+    <string name="web_load_failed">AutoDL 页面加载失败，可点击刷新。</string>
+    <string name="login_validating">正在验证 AutoDL 登录状态…</string>
+    <string name="login_validation_failed">%1$s。请完成登录或点击刷新。</string>
+</resources>

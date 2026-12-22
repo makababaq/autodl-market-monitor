@@ -1,0 +1,321 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace AutoDLMonitor
+{
+    internal sealed class MachineOffersForm : Form
+    {
+        private readonly DataGridView _grid;
+        public MachineOffer SelectedOffer { get; private set; }
+
+        public MachineOffersForm(string regionName, string model, IEnumerable<MachineOffer> offers)
+        {
+            Text = regionName + " / " + model + " 可租主机";
+            Font = new Font("Microsoft YaHei UI", 10F);
+            ClientSize = new Size(850, 505);
+            MinimumSize = new Size(720, 380);
+            StartPosition = FormStartPosition.CenterParent;
+            ShowInTaskbar = false;
+
+            var layout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 3,
+                Padding = new Padding(14)
+            };
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+            Controls.Add(layout);
+            layout.Controls.Add(new Label
+            {
+                Text = regionName + "  ·  " + model + "  ·  按量单价（元/时）",
+                Font = new Font(Font, FontStyle.Bold),
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft
+            }, 0, 0);
+
+            _grid = new DataGridView
+            {
+                Name = "machineOffers",
+                Dock = DockStyle.Fill,
+                ReadOnly = true,
+                AllowUserToAddRows = false,
+                AllowUserToDeleteRows = false,
+                AllowUserToResizeRows = false,
+                RowHeadersVisible = false,
+                MultiSelect = false,
+                SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+                BackgroundColor = Color.White,
+                BorderStyle = BorderStyle.None,
+                EnableHeadersVisualStyles = false,
+                CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal
+            };
+            _grid.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(226, 234, 242);
+            _grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(207, 232, 225);
+            _grid.DefaultCellStyle.SelectionForeColor = Color.FromArgb(29, 42, 59);
+            _grid.RowTemplate.Height = 32;
+            AddColumn("主机", 21);
+            AddColumn("主机 ID", 27);
+            AddColumn("空闲", 13);
+            AddColumn("总量", 13);
+            AddColumn("单价", 16);
+            _grid.Columns.Add(new DataGridViewLinkColumn
+            {
+                HeaderText = "租用",
+                FillWeight = 14,
+                LinkColor = Color.FromArgb(4, 116, 91),
+                TrackVisitedState = false
+            });
+            foreach (MachineOffer offer in offers)
+            {
+                int index = _grid.Rows.Add(offer.DisplayName, offer.MachineId, offer.Idle, offer.Total,
+                    MachineOffer.FormatPrice(offer.PricePerHour), "去租用");
+                _grid.Rows[index].Tag = offer;
+            }
+            layout.Controls.Add(_grid, 0, 1);
+
+            var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
+            var close = new Button { Text = "关闭", Size = new Size(82, 34), DialogResult = DialogResult.Cancel };
+            var rent = new Button { Text = "租用所选主机", Size = new Size(130, 34) };
+            buttons.Controls.Add(close);
+            buttons.Controls.Add(rent);
+            layout.Controls.Add(buttons, 0, 2);
+            CancelButton = close;
+            rent.Click += delegate { SelectOffer(_grid.CurrentRow); };
+            _grid.CellContentClick += delegate(object sender, DataGridViewCellEventArgs e)
+            {
+                if (e.RowIndex >= 0 && e.ColumnIndex == _grid.Columns.Count - 1)
+                    SelectOffer(_grid.Rows[e.RowIndex]);
+            };
+        }
+
+        private void AddColumn(string title, float weight)
+        {
+            _grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                HeaderText = title,
+                FillWeight = weight,
+                SortMode = DataGridViewColumnSortMode.NotSortable
+            });
+        }
+
+        private void SelectOffer(DataGridViewRow row)
+        {
+            if (row == null)
+                return;
+            SelectedOffer = row.Tag as MachineOffer;
+            if (SelectedOffer != null)
+            {
+                DialogResult = DialogResult.OK;
+                Close();
+            }
+        }
+    }
+
+    internal sealed class RentalPageForm : Form
+    {
+        private readonly MachineOffer _offer;
+        private readonly string _authorization;
+        private readonly string _browserDataFolder;
+        private readonly WebView2 _browser;
+        private readonly Label _status;
+        private readonly Button _reload;
+        private string _bootstrapId;
+        private bool _closing;
+        private bool _initializing;
+
+        public RentalPageForm(MachineOffer offer, string regionName, string authorization, string browserDataFolder)
+        {
+            _offer = offer;
+            _authorization = authorization;
+            _browserDataFolder = browserDataFolder;
+            Text = "AutoDL 租用 · " + offer.Model;
+            Font = new Font("Microsoft YaHei UI", 10F);
+            MinimumSize = new Size(820, 620);
+            Rectangle area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            ClientSize = new Size(Math.Min(1470, Math.Max(800, area.Width - 70)),
+                Math.Min(860, Math.Max(540, area.Height - 90)));
+            StartPosition = FormStartPosition.CenterParent;
+            ShowInTaskbar = false;
+
+            var layout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 3
+            };
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 53));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+            Controls.Add(layout);
+
+            var toolbar = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 3,
+                RowCount = 1,
+                BackColor = Color.FromArgb(22, 36, 54),
+                Padding = new Padding(12, 3, 8, 3),
+                Margin = new Padding(0)
+            };
+            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
+            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 126));
+            string quote = offer.PricePerHour.HasValue
+                ? " · ¥" + MachineOffer.FormatPrice(offer.PricePerHour) + "/时"
+                : "";
+            toolbar.Controls.Add(new Label
+            {
+                Text = offer.Model + " · " + regionName + " / " + offer.DisplayName + quote,
+                ForeColor = Color.White,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                AutoEllipsis = true
+            }, 0, 0);
+            _reload = new Button { Text = "重新加载", Dock = DockStyle.Fill, Enabled = false };
+            var external = new Button { Text = "在浏览器打开", Dock = DockStyle.Fill };
+            toolbar.Controls.Add(_reload, 1, 0);
+            toolbar.Controls.Add(external, 2, 0);
+            layout.Controls.Add(toolbar, 0, 0);
+
+            _browser = new WebView2 { Name = "rentalBrowser", Dock = DockStyle.Fill, Margin = new Padding(0) };
+            _browser.SizeChanged += delegate { FitBrowserWidth(); };
+            layout.Controls.Add(_browser, 0, 1);
+            _status = new Label
+            {
+                Text = "正在打开 AutoDL 官方租用页面…",
+                Dock = DockStyle.Fill,
+                Padding = new Padding(10, 0, 0, 0),
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            layout.Controls.Add(_status, 0, 2);
+
+            _reload.Click += async delegate
+            {
+                if (_browser.CoreWebView2 == null)
+                    await InitializeAsync();
+                else
+                    _browser.CoreWebView2.Navigate(_offer.RentalUrl);
+            };
+            external.Click += delegate { OpenExternal(_offer.RentalUrl); };
+            Shown += async delegate { await InitializeAsync(); };
+        }
+
+        private async Task InitializeAsync()
+        {
+            if (_initializing || _closing)
+                return;
+            _initializing = true;
+            _reload.Enabled = false;
+            try
+            {
+                var environment = await CoreWebView2Environment.CreateAsync(null, _browserDataFolder);
+                if (_closing)
+                    return;
+                var options = environment.CreateCoreWebView2ControllerOptions();
+                options.ProfileName = "AutoDLRental";
+                options.IsInPrivateModeEnabled = true;
+                await _browser.EnsureCoreWebView2Async(environment, options);
+                if (_closing)
+                    return;
+
+                CoreWebView2 web = _browser.CoreWebView2;
+                web.Profile.IsPasswordAutosaveEnabled = false;
+                web.Profile.IsGeneralAutofillEnabled = false;
+                web.Settings.IsWebMessageEnabled = false;
+                web.Settings.AreDevToolsEnabled = false;
+                web.NavigationStarting += delegate(object sender, CoreWebView2NavigationStartingEventArgs e)
+                {
+                    if (!AutoDLLoginForm.IsOfficialOrigin(e.Uri) && e.Uri != "about:blank")
+                        e.Cancel = true;
+                };
+                web.NewWindowRequested += delegate(object sender, CoreWebView2NewWindowRequestedEventArgs e)
+                {
+                    e.Handled = true;
+                    if (AutoDLLoginForm.IsOfficialOrigin(e.Uri))
+                        web.Navigate(e.Uri);
+                };
+                web.NavigationCompleted += NavigationCompleted;
+
+                if (!String.IsNullOrEmpty(_authorization))
+                    _bootstrapId = await web.AddScriptToExecuteOnDocumentCreatedAsync(SessionBootstrap(_authorization));
+                if (_closing)
+                    return;
+
+                FitBrowserWidth();
+                web.Navigate(_offer.RentalUrl);
+            }
+            catch (Exception)
+            {
+                if (!_closing)
+                    _status.Text = "租用页暂时无法打开，可使用上方浏览器入口。";
+            }
+            finally
+            {
+                _initializing = false;
+                if (!_closing)
+                    _reload.Enabled = true;
+            }
+        }
+
+        private void NavigationCompleted(object sender, CoreWebView2NavigationCompletedEventArgs e)
+        {
+            if (_closing)
+                return;
+            CoreWebView2 web = _browser.CoreWebView2;
+            if (_bootstrapId != null && AutoDLLoginForm.IsOfficialOrigin(web.Source))
+            {
+                web.RemoveScriptToExecuteOnDocumentCreated(_bootstrapId);
+                _bootstrapId = null;
+            }
+            _status.Text = e.IsSuccess
+                ? "请在 AutoDL 页面核对实时价格、主机与镜像后确认租用。"
+                : "租用页加载失败，请重新加载或在浏览器打开。";
+        }
+
+        internal static string SessionBootstrap(string authorization)
+        {
+            // Restore the user's own AutoDL session only inside the official top-level origin.
+            // The website still controls the checkout and all order confirmation.
+            string token = new JavaScriptSerializer().Serialize(authorization);
+            return "if(window.top===window&&(location.origin==='https://www.autodl.com'||" +
+                "location.origin==='https://autodl.com')){localStorage.setItem('token'," + token + ");}";
+        }
+
+        private void FitBrowserWidth()
+        {
+            if (_closing || _browser.CoreWebView2 == null || _browser.ClientSize.Width <= 0)
+                return;
+            _browser.ZoomFactor = Math.Min(1.0, Math.Max(0.55, _browser.ClientSize.Width / 1440.0));
+        }
+
+        private void OpenExternal(string address)
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(address) { UseShellExecute = true });
+            }
+            catch (Exception)
+            {
+                _status.Text = "浏览器打开失败，请使用内嵌租用页面。";
+            }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            _closing = true;
+            base.OnFormClosing(e);
+        }
+    }
+}
