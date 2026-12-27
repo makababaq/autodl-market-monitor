@@ -90,7 +90,11 @@ namespace AutoDLMonitor
                     "CPU price filtering must count only hosts inside the limit.");
                 Check(cpu.RentableOffers(0.5m).Single().RentalUrl ==
                     "https://www.autodl.com/create/cq-A1/cpu-cheap/1/payg", "Rental links must identify the selected host.");
+                Check(cpu.RentableOffers(0).Select(offer => offer.MaxExpansionGb).SequenceEqual(new long?[] { 300, 0 }),
+                    "Read the expansion limit in whole GB for each machine, including hosts without expansion.");
                 StockRow gpu = state.Rows(catalog.Regions, "4090D").Single();
+                Check(gpu.RentableOffers(0).Single().MaxExpansionGb == null,
+                    "A missing capacity must remain unknown.");
                 Check(gpu.LowestPrice == 1.7m && gpu.CurrentIdle(0) == 1,
                     "Use the account's member-level quote and exclude unavailable hosts.");
                 Check(fixture.MachinePageRequests > catalog.Regions.Count,
@@ -165,13 +169,26 @@ namespace AutoDLMonitor
                     "A new app session should restore the encrypted credential.");
                 Check(store.Save("replacement-token") && store.Load() == "replacement-token",
                     "Switching accounts must replace the saved credential.");
+                var settings = new RentalPresetStore(directory);
+                Check(settings.Load() == RentalPreset.Default, "Fresh installations use the previous rental environment.");
+                var json = new JavaScriptSerializer();
+                var preset = RentalPreset.Parse(json.DeserializeObject(
+                    @"{""image"":[""PyTorch"",""2.1.2"",""3.10(ubuntu22.04)"",""12.1""],""expansionGb"":120}"));
+                Check(settings.Save(preset) && !settings.Save(null), "Only valid rental settings should be saved.");
                 Check(store.Clear() && store.Load() == null, "Logout must remove the saved credential.");
+                Check(new RentalPresetStore(directory).Load().Description() == preset.Description(),
+                    "Rental settings must survive logout and restart.");
+                File.WriteAllText(Path.Combine(directory, "rental-settings.json"), "invalid");
+                Check(settings.Load() == RentalPreset.Default, "Invalid settings must fall back to the default preset.");
             }
             finally
             {
                 store.Clear();
                 if (Directory.Exists(directory))
+                {
+                    File.Delete(Path.Combine(directory, "rental-settings.json"));
                     Directory.Delete(directory);
+                }
             }
         }
 
@@ -271,6 +288,9 @@ namespace AutoDLMonitor
                             var sortByPrice = Find<CheckBox>(form, "sortByPrice");
                             var grid = Find<DataGridView>(form, "stockGrid");
                             var events = Find<ListBox>(form, "stockEvents");
+                            Check(Find<Button>(form, "rentalSettings").Enabled, "Rental settings must be accessible from the header.");
+                            Check(Find<Label>(form, "rentalSummary").Text.Contains("Miniconda3"),
+                                "The header must show the currently saved environment.");
 
                             Check(account.Text.Contains("已恢复登录"), "Opening the app should restore its saved login.");
                             start.PerformClick();
@@ -567,6 +587,73 @@ namespace AutoDLMonitor
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             string directory = NewTestDirectory();
+            try
+            {
+                var store = new RentalPresetStore(directory);
+                VerifyOrderPage(directory, store.Load(), false);
+                VerifyRentalSettings(store, directory);
+                var restored = new RentalPresetStore(directory).Load();
+                Check(restored.Description().Contains("PyTorch 2.1.2") && restored.Description().Contains("扩容 120 GB"),
+                    "A new app instance must load the environment saved in the settings dialog.");
+                VerifyOrderPage(directory, restored, true);
+            }
+            finally
+            {
+                RemoveTestBrowserDirectory(directory);
+            }
+            Console.WriteLine("Rental settings, image selection, per-host disk limits and manual confirmation passed.");
+        }
+
+        private static void VerifyRentalSettings(RentalPresetStore store, string directory)
+        {
+            Exception failure = null;
+            using (var client = new MarketClient(new FixtureHandler()))
+            using (var form = new RentalSettingsForm(store, client, "fixture-token", directory))
+            {
+                form.ShowInTaskbar = false;
+                form.StartPosition = FormStartPosition.Manual;
+                form.Location = new Point(-3000, -3000);
+                var browser = Find<WebView2>(form, "settingsBrowser");
+                form.Shown += async delegate
+                {
+                    try
+                    {
+                        await WaitUntil(() => browser.CoreWebView2 != null, 25);
+                        DateTime limit = DateTime.Now.AddSeconds(12);
+                        while (await browser.CoreWebView2.ExecuteScriptAsync(
+                            "document.getElementById('catalogStatus')?.textContent.includes('已加载')") != "true")
+                        {
+                            Check(DateTime.Now < limit, "The settings page did not receive the base image list.");
+                            await Task.Delay(100);
+                        }
+                        string result = await browser.CoreWebView2.ExecuteScriptAsync(
+                            @"(() => {
+                                const field = id => document.getElementById(id);
+                                field('image').value = JSON.stringify(['PyTorch','2.1.2']);
+                                field('image').dispatchEvent(new Event('change'));
+                                field('cuda').value = '12.1';
+                                field('expansion').value = '120';
+                                if (!field('settings').checkValidity()) return false;
+                                setTimeout(() => field('save').click(), 50);
+                                return true;
+                            })()");
+                        Check(result == "true", "The settings form must accept a compatible image and disk size.");
+                        await WaitUntil(() => form.IsDisposed || !form.Visible);
+                    }
+                    catch (Exception ex)
+                    {
+                        failure = ex;
+                        form.Close();
+                    }
+                };
+                Application.Run(form);
+            }
+            if (failure != null)
+                throw failure;
+        }
+
+        private static void VerifyOrderPage(string directory, RentalPreset preset, bool custom)
+        {
             byte[] fixture = File.ReadAllBytes(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "tests", "rental-fixture.html"));
             var offer = new MachineOffer("fixture-machine", "fixture", "RTX 4090", "west-B", 1, 4, 1.4m);
             var streams = new List<MemoryStream>();
@@ -575,7 +662,7 @@ namespace AutoDLMonitor
             bool orderSent = false;
             try
             {
-                using (var form = new RentalPageForm(offer, "西北B区", "fixture-token", directory))
+                using (var form = new RentalPageForm(offer, "西北B区", "fixture-token", directory, preset))
                 {
                     form.ShowInTaskbar = false;
                     form.StartPosition = FormStartPosition.Manual;
@@ -623,12 +710,42 @@ namespace AutoDLMonitor
                             Check(restored, "The rental page should reuse the account session within the official browser.");
                             var status = Find<Label>(form, "rentalStatus");
                             await WaitUntil(() => status.Text.Contains("已预选"));
-                            Check(await browser.CoreWebView2.ExecuteScriptAsync(
-                                "document.querySelector('[value=basicImage]').checked && " +
-                                "document.querySelector('.basic-image input').value === 'Miniconda / conda3 / 3.10(ubuntu22.04) / 11.8' && " +
-                                "document.querySelector('.needExpand').getAttribute('aria-checked') === 'false' && " +
-                                "!document.querySelector('.disk-size') && window.orderClicks === 0") == "true",
-                                "The rental preset must select the exact image and leave disk expansion off without clicking the order button.");
+                            if (custom)
+                            {
+                                Check(await browser.CoreWebView2.ExecuteScriptAsync(
+                                    "document.querySelector('.basic-image input').value === 'PyTorch / 2.1.2 / 3.10(ubuntu22.04) / 12.1' && " +
+                                    "document.querySelector('.disk-size input').value === '120' && window.orderClicks === 0") == "true",
+                                    "The rental page must use the saved image, CUDA and expansion.");
+                                browser.CoreWebView2.Navigate(offer.RentalUrl + "?limit");
+                                await WaitUntil(() => status.Text.Contains("主机上限 50 GB") && status.Text.Contains("目标 120 GB"));
+                                Check(await browser.CoreWebView2.ExecuteScriptAsync(
+                                    "document.querySelector('.disk-size input').value === '50' && window.orderClicks === 0") == "true",
+                                    "Use the smaller live per-machine limit.");
+                                browser.CoreWebView2.Navigate(offer.RentalUrl + "?minimum");
+                                await WaitUntil(() => status.Text.Contains("150–500 GB"));
+                                Check(await browser.CoreWebView2.ExecuteScriptAsync(
+                                    "!document.querySelector('.disk-size') && window.orderClicks === 0") == "true",
+                                    "Do not increase a paid expansion above the saved target to meet the machine minimum.");
+                                browser.CoreWebView2.Navigate(offer.RentalUrl + "?unknown");
+                                await WaitUntil(() => status.Text.Contains("无法自动设置扩容"));
+                                Check(await browser.CoreWebView2.ExecuteScriptAsync(
+                                    "!document.querySelector('.disk-size') && window.orderClicks === 0") == "true",
+                                    "Do not guess an unknown capacity limit.");
+                                browser.CoreWebView2.Navigate(offer.RentalUrl + "?off");
+                                await WaitUntil(() => status.Text.Contains("已预选") && status.Text.Contains("扩容 120 GB"));
+                                Check(await browser.CoreWebView2.ExecuteScriptAsync(
+                                    "document.querySelector('.disk-size input').value === '120' && window.orderClicks === 0") == "true",
+                                    "A smaller host must not change the saved size for the next rental.");
+                            }
+                            else
+                            {
+                                Check(await browser.CoreWebView2.ExecuteScriptAsync(
+                                    "document.querySelector('[value=basicImage]').checked && " +
+                                    "document.querySelector('.basic-image input').value === 'Miniconda / conda3 / 3.10(ubuntu22.04) / 11.8' && " +
+                                    "document.querySelector('.needExpand').getAttribute('aria-checked') === 'false' && " +
+                                    "!document.querySelector('.disk-size') && window.orderClicks === 0") == "true",
+                                    "The default image must still turn off disk expansion.");
+                            }
                             browser.CoreWebView2.Navigate(offer.RentalUrl + "?missing");
                             await WaitUntil(() => status.Text.Contains("暂无指定镜像"));
                             Check(await browser.CoreWebView2.ExecuteScriptAsync(
@@ -653,11 +770,9 @@ namespace AutoDLMonitor
             {
                 foreach (MemoryStream stream in streams)
                     stream.Dispose();
-                RemoveTestBrowserDirectory(directory);
             }
             if (failure != null)
                 throw failure;
-            Console.WriteLine("Rental page verification passed (session restore, exact image, no expansion, unavailable image, manual confirmation).");
         }
 
         private static void RemoveTestBrowserDirectory(string directory)
@@ -744,6 +859,16 @@ namespace AutoDLMonitor
                     return new HttpResponseMessage((HttpStatusCode)429);
                 if (path.EndsWith("/user/member/detail") && request.Method == HttpMethod.Get)
                     return Ok(@"{""member_level"":""member_level_2""}");
+                if (path.EndsWith("/image/all"))
+                {
+                    Check(request.Method == HttpMethod.Post, "Base images query method.");
+                    var filters = (Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(
+                        await request.Content.ReadAsStringAsync());
+                    Check(((object[])filters["cpu_arch"]).Length == 0 && ((object[])filters["chip_corp"]).Length == 0,
+                        "The image catalog should be available before choosing a host.");
+                    return Ok(@"[{""label"":""PyTorch"",""children"":[{""label"":""2.1.2"",""children"":[
+                        {""label"":""3.10(ubuntu22.04)"",""children"":[{""label"":""11.8""},{""label"":""12.1""}]}]}]}]");
+                }
 
                 Check(request.Method == HttpMethod.Post && (path.EndsWith("/machine/region/gpu_type") ||
                     path.EndsWith("/user/machine/list")), "Only read-only market API queries are allowed.");
@@ -813,6 +938,8 @@ namespace AutoDLMonitor
                 {
                     machines.Add(Machine("cpu-cheap", "CPU", "cq-A1", 40, 40, 400));
                     machines.Add(Machine("cpu-expensive", "CPU", "cq-A1", 59, 60, 650));
+                    machines[0]["max_data_disk_expand_size"] = 300L * (1L << 30) + 4096;
+                    machines[1]["max_data_disk_expand_size"] = 0;
                     var future = Machine("future", "Future GPU", "cq-A1", 2, 3, 950);
                     future.Remove("machine_sku_info");
                     future["payg_price"] = 950;

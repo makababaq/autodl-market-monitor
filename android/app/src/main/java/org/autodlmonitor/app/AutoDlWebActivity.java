@@ -23,6 +23,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import org.json.JSONObject;
+import org.json.JSONException;
 import org.json.JSONTokener;
 
 import java.io.ByteArrayInputStream;
@@ -40,7 +41,7 @@ public final class AutoDlWebActivity extends Activity {
     static final String TARGET = "target";
     private static final int NAVY = Color.rgb(22, 36, 54);
     private static final String LOGIN_GUIDANCE = "请在 AutoDL 官方页面完成手机号或密码登录，成功后自动返回。";
-    private static final String PRESET_STATUS = "window.__autoDlRentalPreset && window.__autoDlRentalPreset.status";
+    private static final String PRESET_STATUS = "window.__autoDlRentalPreset";
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService validator = Executors.newSingleThreadExecutor();
@@ -53,6 +54,7 @@ public final class AutoDlWebActivity extends Activity {
     private boolean rentalLoadFailed;
     private int rentalNavigation;
     private String target;
+    private RentalPreset preset;
     private String lastChecked;
     private String pending;
     private final Runnable inspect = new Runnable() {
@@ -71,6 +73,7 @@ public final class AutoDlWebActivity extends Activity {
             finish();
             return;
         }
+        if (!loginMode) preset = MonitorEngine.get(this).rentalPreset();
         WebView.setWebContentsDebuggingEnabled(false);
         buildLayout();
         configureBrowser();
@@ -269,7 +272,7 @@ public final class AutoDlWebActivity extends Activity {
 
     private void prepareRental() {
         final int navigation = ++rentalNavigation;
-        status.setText(R.string.rental_preparing);
+        status.setText(getString(R.string.rental_preparing, preset.description()));
         StringBuilder script = new StringBuilder();
         try (InputStreamReader reader = new InputStreamReader(getAssets().open("rental-preset.js"), StandardCharsets.UTF_8)) {
             char[] buffer = new char[2048];
@@ -279,22 +282,34 @@ public final class AutoDlWebActivity extends Activity {
             status.setText(R.string.rental_manual);
             return;
         }
-        script.append('(').append(jsQuote(Uri.parse(target).getEncodedPath())).append(')');
+        script.append('(').append(jsQuote(Uri.parse(target).getEncodedPath()))
+                .append(',').append(preset.json()).append(')');
         browser.evaluateJavascript(script.toString(), value -> showPresetResult(navigation, 0, value));
     }
 
     private void showPresetResult(int navigation, int attempt, String result) {
         if (closed || rentalNavigation != navigation || !isTargetPage(browser.getUrl())) return;
-        if ("\"pending\"".equals(result) && attempt < 80) {
+        JSONObject state;
+        try { state = new JSONObject(result); }
+        catch (JSONException ex) {
+            status.setText(R.string.rental_manual);
+            return;
+        }
+        String outcome = state.optString("status");
+        if ("pending".equals(outcome) && attempt < 80) {
             ui.postDelayed(() -> {
                 if (!closed && rentalNavigation == navigation && isTargetPage(browser.getUrl())) {
                     browser.evaluateJavascript(PRESET_STATUS, value -> showPresetResult(navigation, attempt + 1, value));
                 }
             }, 200);
-        } else if ("\"applied\"".equals(result)) {
-            status.setText(R.string.rental_applied);
-        } else if ("\"unavailable\"".equals(result)) {
+        } else if ("applied".equals(outcome) && state.optInt("expansionGb", -1) >= 0) {
+            status.setText(getString(R.string.rental_applied, preset.description(state.optInt("expansionGb"))));
+        } else if ("unavailable".equals(outcome)) {
             status.setText(R.string.rental_unavailable);
+        } else if ("diskUnavailable".equals(outcome) && state.has("minGb") && state.has("maxGb")) {
+            status.setText(getString(R.string.rental_disk_minimum, state.optInt("minGb"), state.optInt("maxGb")));
+        } else if ("diskUnavailable".equals(outcome)) {
+            status.setText(R.string.rental_disk_unavailable);
         } else {
             status.setText(R.string.rental_manual);
         }

@@ -73,6 +73,11 @@ final class MarketClient {
         return new Catalog(regions, models);
     }
 
+    JSONArray getRentalImages(String authorization) throws MarketException, InterruptedException {
+        return array(transport.call("POST", "/image/all", authorization,
+                payload("cpu_arch", new JSONArray(), "chip_corp", new JSONArray())), "基础镜像");
+    }
+
     void validateAuthorization(String authorization) throws MarketException, InterruptedException {
         if (normalizeAuthorization(authorization) == null) throw authorizationError();
         List<Region> regions = parseRegions(transport.call("GET", "/region/list", null, null));
@@ -246,7 +251,10 @@ final class MarketClient {
         int boundInstances = optionalCount(item, "binding_instance_num");
         if (idle == 0 || (online >= 3 && online <= 6)
                 || (maxInstances >= 0 && boundInstances >= maxInstances)) return null;
-        return new Offer(id, text(item, "machine_alias"), model, sign, idle, total, hourlyPrice(item, memberLevel));
+        long bytes = item.optLong("max_data_disk_expand_size", -1);
+        Long maxExpansionGb = bytes < 0 ? null : bytes / (1L << 30);
+        return new Offer(id, text(item, "machine_alias"), model, sign, idle, total,
+                hourlyPrice(item, memberLevel), maxExpansionGb);
     }
 
     static Long hourlyPrice(JSONObject item, String memberLevel) {
@@ -358,7 +366,7 @@ final class MarketClient {
                 connection.setRequestMethod(method);
                 connection.setRequestProperty("Accept", "application/json");
                 connection.setRequestProperty("Referer", OfficialUrls.MARKET);
-                connection.setRequestProperty("User-Agent", "AutoDLMarketMonitor-Android/1.5");
+                connection.setRequestProperty("User-Agent", "AutoDLMarketMonitor-Android/1.6");
                 if (authorization != null) connection.setRequestProperty("Authorization", authorization);
                 if (payload != null) {
                     byte[] bytes = payload.toString().getBytes(StandardCharsets.UTF_8);

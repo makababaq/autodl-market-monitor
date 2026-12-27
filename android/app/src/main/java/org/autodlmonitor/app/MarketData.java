@@ -56,9 +56,10 @@ final class MarketData {
         final int idle;
         final int total;
         final Long hourlyMilli;
+        final Long maxExpansionGb;
 
         Offer(String machineId, String alias, String model, String regionSign,
-              int idle, int total, Long hourlyMilli) {
+              int idle, int total, Long hourlyMilli, Long maxExpansionGb) {
             this.machineId = machineId;
             this.alias = alias == null || alias.trim().isEmpty() ? machineId : alias;
             this.model = model;
@@ -66,6 +67,7 @@ final class MarketData {
             this.idle = idle;
             this.total = total;
             this.hourlyMilli = hourlyMilli;
+            this.maxExpansionGb = maxExpansionGb;
         }
 
         String rentalUrl() {

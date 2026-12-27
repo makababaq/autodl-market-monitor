@@ -11,6 +11,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
@@ -20,6 +21,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.function.Consumer;
 
 final class MonitorEngine {
     static MonitorEngine get(Context context) {
@@ -84,6 +86,31 @@ final class MonitorEngine {
     boolean busy() { return busy; }
     boolean alertsEnabled() { return alertsEnabled; }
     MonitorNotifications notifications() { return notifications; }
+
+    RentalPreset rentalPreset() {
+        RentalPreset saved = RentalPreset.parse(settings.getString("rental_preset", null));
+        return saved == null ? RentalPreset.DEFAULT : saved;
+    }
+
+    boolean saveRentalPreset(String value) {
+        RentalPreset preset = RentalPreset.parse(value);
+        if (preset == null || !settings.edit().putString("rental_preset", preset.json().toString()).commit()) return false;
+        publish();
+        return true;
+    }
+
+    void loadRentalImages(Consumer<JSONArray> result) {
+        String authorization = AppSession.get();
+        if (authorization == null) return;
+        executor.submit(() -> {
+            JSONArray images = null;
+            try { images = client.getRentalImages(authorization); }
+            catch (MarketClient.MarketException ignored) {}
+            catch (InterruptedException ex) { Thread.currentThread().interrupt(); return; }
+            final JSONArray catalog = images;
+            handler.post(() -> result.accept(catalog));
+        });
+    }
 
     boolean setInterval(int seconds) {
         if (seconds < 15 || seconds > 600) {
@@ -371,6 +398,7 @@ final class MonitorEngine {
             snapshot.put("monitor", payload("running", running, "busy", busy, "status", statusText,
                     "problem", problem, "interval", interval, "next", secondsUntilNext(), "background", service != null));
             snapshot.put("filters", filter.json());
+            snapshot.put("rentalSummary", rentalPreset().description());
             snapshot.put("notifications", payload("enabled", alertsEnabled, "available", notifications.alertsAvailable(),
                     "batteryExempt", batteryExempt));
         } catch (Exception ignored) {}

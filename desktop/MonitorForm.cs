@@ -24,6 +24,7 @@ namespace AutoDLMonitor
 
         private readonly MarketClient _client;
         private readonly LoginSessionStore _sessionStore;
+        private readonly RentalPresetStore _rentalSettings;
         private readonly Func<IWin32Window, string> _loginDialog;
         private readonly Action<MachineOffer, string> _rentalPage;
         private readonly MonitorState _state = new MonitorState();
@@ -80,6 +81,7 @@ namespace AutoDLMonitor
         {
             _client = client;
             _sessionStore = sessionStore;
+            _rentalSettings = new RentalPresetStore(sessionStore.DataFolder);
             _loginDialog = loginDialog ?? ShowOfficialLogin;
             _rentalPage = rentalPage ?? ShowRentalPage;
             Text = "AutoDL 算力监控";
@@ -148,22 +150,36 @@ namespace AutoDLMonitor
 
         private Control BuildHeader()
         {
-            var header = CreateLayout(2, 2);
+            var header = CreateLayout(3, 2);
             header.BackColor = Navy;
             header.Padding = new Padding(22, 10, 22, 10);
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 132));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 156));
             header.RowStyles.Add(new RowStyle(SizeType.Percent, 65));
             header.RowStyles.Add(new RowStyle(SizeType.Percent, 35));
 
             var title = TextLabel("AutoDL 算力监控", 19, Color.White, true);
-            var subtitle = TextLabel("公开算力市场  /  GPU 与 CPU 余量", 10, Color.FromArgb(179, 196, 214));
+            var subtitle = TextLabel(_rentalSettings.Load().Description(), 10, Color.FromArgb(179, 196, 214));
+            subtitle.Name = "rentalSummary";
+            var settings = MakeButton("租用环境", Color.FromArgb(44, 64, 85), Color.White);
+            settings.Name = "rentalSettings";
+            settings.Margin = new Padding(4, 7, 6, 7);
+            settings.Click += delegate
+            {
+                using (var dialog = new RentalSettingsForm(_rentalSettings, _client, _authorization,
+                    _sessionStore.BrowserDataFolder))
+                    dialog.ShowDialog(this);
+                subtitle.Text = _rentalSettings.Load().Description();
+            };
             var open = MakeButton("打开算力市场", Color.FromArgb(44, 64, 85), Color.White);
             open.Margin = new Padding(4, 7, 0, 7);
             open.Click += delegate { OpenMarket(); };
             header.Controls.Add(title, 0, 0);
             header.Controls.Add(subtitle, 0, 1);
-            header.Controls.Add(open, 1, 0);
+            header.Controls.Add(settings, 1, 0);
+            header.SetRowSpan(settings, 2);
+            header.Controls.Add(open, 2, 0);
             header.SetRowSpan(open, 2);
             return header;
         }
@@ -575,7 +591,8 @@ namespace AutoDLMonitor
         {
             try
             {
-                using (var page = new RentalPageForm(offer, regionName, _authorization, _sessionStore.BrowserDataFolder))
+                using (var page = new RentalPageForm(offer, regionName, _authorization, _sessionStore.BrowserDataFolder,
+                    _rentalSettings.Load()))
                     page.ShowDialog(this);
             }
             catch (Exception)

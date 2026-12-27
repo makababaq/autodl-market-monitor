@@ -14,10 +14,13 @@
     <div class="brand-mark" aria-hidden="true"></div>
     <div>
       <h1>AutoDL 算力监控</h1>
-      <p>GPU 与 CPU 算力市场</p>
+      <p id="rentalSummary"></p>
     </div>
   </div>
-  <button class="header-button" id="openMarket">打开算力市场</button>
+  <div class="header-actions">
+    <button class="header-button" id="rentalSettings">租用环境</button>
+    <button class="header-button" id="openMarket">打开算力市场</button>
+  </div>
 </header>
 
 <main class="workspace">
@@ -137,6 +140,7 @@
   <span id="nextRefresh">自动刷新已停止</span>
 </footer>
 
+<dialog id="rentalDialog" aria-label="租用环境"></dialog>
 <dialog id="machineDialog">
   <div class="dialog-header">
     <div><h2 id="machineTitle">可租主机</h2><p id="machineHint"></p></div>

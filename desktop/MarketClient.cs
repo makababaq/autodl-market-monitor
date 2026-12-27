@@ -94,9 +94,10 @@ namespace AutoDLMonitor
         public readonly int Idle;
         public readonly int Total;
         public readonly decimal? PricePerHour;
+        public readonly long? MaxExpansionGb;
 
         public MachineOffer(string machineId, string alias, string model, string regionSign,
-            int idle, int total, decimal? pricePerHour)
+            int idle, int total, decimal? pricePerHour, long? maxExpansionGb = null)
         {
             MachineId = machineId;
             Alias = alias;
@@ -105,6 +106,7 @@ namespace AutoDLMonitor
             Idle = idle;
             Total = total;
             PricePerHour = pricePerHour;
+            MaxExpansionGb = maxExpansionGb;
         }
 
         public string DisplayName { get { return String.IsNullOrWhiteSpace(Alias) ? MachineId : Alias; } }
@@ -217,6 +219,13 @@ namespace AutoDLMonitor
             object gpuData = await SendAsync(HttpMethod.Get, "/machine/gpu_type", null, null, cancellation)
                 .ConfigureAwait(false);
             return new MarketCatalog(regions, ParseModels(gpuData));
+        }
+
+        public Task<object> GetRentalImagesAsync(string authorization, CancellationToken cancellation)
+        {
+            // Empty hardware filters request the base images before a machine has been chosen.
+            return SendAsync(HttpMethod.Post, "/image/all", authorization,
+                new { cpu_arch = new string[0], chip_corp = new string[0] }, cancellation);
         }
 
         public async Task<List<RegionPoll>> PollAsync(
@@ -589,8 +598,11 @@ namespace AutoDLMonitor
                 (maxInstances.HasValue && boundInstances.HasValue && boundInstances >= maxInstances))
                 return null;
 
+            long bytes;
+            long? maxExpansionGb = Int64.TryParse(TextField(record, "max_data_disk_expand_size"), NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out bytes) && bytes >= 0 ? bytes / (1L << 30) : (long?)null;
             return new MachineOffer(machineId, TextField(record, "machine_alias"), model, sign,
-                idle.Value, total.Value, ReadHourlyPrice(record, memberLevel));
+                idle.Value, total.Value, ReadHourlyPrice(record, memberLevel), maxExpansionGb);
         }
 
         internal static decimal? ReadHourlyPrice(Dictionary<string, object> record, string memberLevel)

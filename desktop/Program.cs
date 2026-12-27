@@ -6,7 +6,7 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("AutoDL 算力监控")]
 [assembly: AssemblyDescription("AutoDL 公开算力市场 GPU 与 CPU 库存监控")]
 [assembly: AssemblyProduct("AutoDL 算力监控")]
-[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.5.0.0")]
 
 namespace AutoDLMonitor
 {

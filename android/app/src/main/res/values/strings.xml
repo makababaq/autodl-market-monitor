@@ -6,8 +6,10 @@
     <string name="login_validation_failed">%1$s。请完成登录或点击刷新。</string>
     <string name="rental_opening">正在打开 AutoDL 官方租用页面…</string>
     <string name="rental_review">请在 AutoDL 页面核对实时价格和镜像后确认租用。</string>
-    <string name="rental_preparing">正在预选 Miniconda3 · CUDA 11.8 · Ubuntu 22.04 · 不扩容…</string>
-    <string name="rental_applied">已预选 Miniconda3 · CUDA 11.8 · Ubuntu 22.04 · 不扩容。请核对后确认租用。</string>
+    <string name="rental_preparing">正在预选 %1$s…</string>
+    <string name="rental_applied">已预选 %1$s。请核对后确认租用。</string>
     <string name="rental_unavailable">此主机暂无指定镜像，请手动选择镜像并核对扩容设置。</string>
-    <string name="rental_manual">请手动核对 Miniconda3、CUDA 11.8、Ubuntu 22.04 和扩容设置。</string>
+    <string name="rental_disk_minimum">此主机的扩容范围为 %1$d–%2$d GB。目标低于下限，请手动选择。</string>
+    <string name="rental_disk_unavailable">无法自动设置扩容，请在租用页核对可扩容范围和费用。</string>
+    <string name="rental_manual">请手动核对镜像、CUDA 版本和扩容设置。</string>
 </resources>

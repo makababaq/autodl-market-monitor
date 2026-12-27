@@ -61,7 +61,12 @@ h1, h2, p { margin: 0; }
   box-shadow: 0 0 0 4px #2c4b4e;
 }
 h1 { font-size: 22px; font-weight: 750; letter-spacing: .015em; }
-.brand p { font-size: 12px; color: #b1c1d1; margin-top: 3px; }
+.brand > div:last-child { min-width: 0; }
+.brand p {
+  font-size: 12px; color: #b1c1d1; margin-top: 3px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.header-actions { display: flex; flex-shrink: 0; gap: 8px; }
 .header-button { color: #eff5f8; background: #29435a; border-color: #3e566b; }
 .workspace {
   flex: 1 1 auto;
@@ -174,6 +179,8 @@ td.empty { text-align: center; padding: 30px 15px; }
 .statusbar span:last-child { color: var(--green); text-align: right; }
 dialog { border: 1px solid var(--line); border-radius: 12px; width: min(850px, 94vw); max-height: 86vh; padding: 0; color: var(--ink); box-shadow: 0 15px 60px #14283b40; }
 dialog::backdrop { background: #13243688; }
+#rentalDialog { width: min(540px, 94vw); height: min(506px, 90vh); max-height: 90vh; }
+#rentalDialog iframe { display: block; width: 100%; height: 100%; border: 0; }
 .dialog-header { padding: 16px; display: flex; gap: 12px; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--line); }
 .dialog-header p { font-size: 12px; color: var(--muted); margin-top: 5px; }
 .dialog-list { padding: 8px 16px 16px; max-height: 65vh; overflow-y: auto; }
@@ -242,4 +249,11 @@ dialog::backdrop { background: #13243688; }
   #inventoryRows td:last-child { grid-column: 1 / -1; }
   #inventoryRows td.empty { padding: 12px 4px; }
   .row-actions button { flex: 1 1 auto; min-height: 44px; }
+}
+@media (max-width: 450px) {
+  .brand-mark, .brand p { display: none; }
+  .topbar, .header-actions { gap: 6px; }
+  h1 { font-size: 16px; }
+  .header-button { padding: 7px 6px; }
+  #rentalDialog { height: min(558px, 94vh); max-height: 94vh; }
 }

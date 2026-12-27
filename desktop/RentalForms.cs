@@ -21,8 +21,8 @@ namespace AutoDLMonitor
         {
             Text = regionName + " / " + model + " 可租主机";
             Font = new Font("Microsoft YaHei UI", 10F);
-            ClientSize = new Size(850, 505);
-            MinimumSize = new Size(720, 380);
+            ClientSize = new Size(920, 505);
+            MinimumSize = new Size(820, 380);
             StartPosition = FormStartPosition.CenterParent;
             ShowInTaskbar = false;
 
@@ -66,22 +66,25 @@ namespace AutoDLMonitor
             _grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(207, 232, 225);
             _grid.DefaultCellStyle.SelectionForeColor = Color.FromArgb(29, 42, 59);
             _grid.RowTemplate.Height = 32;
-            AddColumn("主机", 21);
-            AddColumn("主机 ID", 27);
-            AddColumn("空闲", 13);
-            AddColumn("总量", 13);
-            AddColumn("单价", 16);
+            AddColumn("主机", 18);
+            AddColumn("主机 ID", 24);
+            AddColumn("空闲", 9);
+            AddColumn("总量", 9);
+            AddColumn("可扩容（GB）", 16);
+            AddColumn("单价", 13);
             _grid.Columns.Add(new DataGridViewLinkColumn
             {
                 HeaderText = "租用",
-                FillWeight = 14,
+                FillWeight = 11,
                 LinkColor = Color.FromArgb(4, 116, 91),
                 TrackVisitedState = false
             });
             foreach (MachineOffer offer in offers)
             {
+                string range = !offer.MaxExpansionGb.HasValue ? "待确认" :
+                    offer.MaxExpansionGb.Value == 0 ? "不可扩容" : "0–" + offer.MaxExpansionGb.Value;
                 int index = _grid.Rows.Add(offer.DisplayName, offer.MachineId, offer.Idle, offer.Total,
-                    MachineOffer.FormatPrice(offer.PricePerHour), "去租用");
+                    range, MachineOffer.FormatPrice(offer.PricePerHour), "去租用");
                 _grid.Rows[index].Tag = offer;
             }
             layout.Controls.Add(_grid, 0, 1);
@@ -126,11 +129,20 @@ namespace AutoDLMonitor
 
     internal sealed class RentalPageForm : Form
     {
-        private const string PresetStatus = "window.__autoDlRentalPreset && window.__autoDlRentalPreset.status";
+        private sealed class PresetResult
+        {
+            public string Status { get; set; }
+            public int? ExpansionGb { get; set; }
+            public int? MinGb { get; set; }
+            public int? MaxGb { get; set; }
+        }
+
+        private const string PresetStatus = "window.__autoDlRentalPreset";
         private readonly MachineOffer _offer;
         private readonly string _rentalPath;
         private readonly string _authorization;
         private readonly string _browserDataFolder;
+        private readonly RentalPreset _preset;
         private readonly WebView2 _browser;
         private readonly Label _status;
         private readonly Button _reload;
@@ -139,9 +151,11 @@ namespace AutoDLMonitor
         private bool _closing;
         private bool _initializing;
 
-        public RentalPageForm(MachineOffer offer, string regionName, string authorization, string browserDataFolder)
+        public RentalPageForm(MachineOffer offer, string regionName, string authorization, string browserDataFolder,
+            RentalPreset preset)
         {
             _offer = offer;
+            _preset = preset;
             _rentalPath = new Uri(offer.RentalUrl).AbsolutePath;
             _authorization = authorization;
             _browserDataFolder = browserDataFolder;
@@ -299,21 +313,23 @@ namespace AutoDLMonitor
                 return;
             }
 
-            _status.Text = "正在预选 Miniconda3 · CUDA 11.8 · Ubuntu 22.04 · 不扩容…";
-            string result = null;
+            _status.Text = "正在预选 " + _preset.Description() + "…";
+            PresetResult result = null;
             try
             {
                 string script;
                 using (var stream = typeof(RentalPageForm).Assembly.GetManifestResourceStream("AutoDLMonitor.RentalPreset.js"))
                 using (var reader = new StreamReader(stream))
                     script = reader.ReadToEnd();
-                result = await web.ExecuteScriptAsync(script + "(" + new JavaScriptSerializer().Serialize(_rentalPath) + ")");
-                for (int i = 0; i < 80 && result == "\"pending\""; i++)
+                var json = new JavaScriptSerializer();
+                result = json.Deserialize<PresetResult>(await web.ExecuteScriptAsync(script + "(" +
+                    json.Serialize(_rentalPath) + "," + json.Serialize(_preset.Data) + ")"));
+                for (int i = 0; i < 80 && result != null && result.Status == "pending"; i++)
                 {
                     await Task.Delay(200);
                     if (_closing || _navigationId != e.NavigationId || !IsRentalPage(web.Source))
                         return;
-                    result = await web.ExecuteScriptAsync(PresetStatus);
+                    result = json.Deserialize<PresetResult>(await web.ExecuteScriptAsync(PresetStatus));
                 }
             }
             catch (Exception)
@@ -322,11 +338,23 @@ namespace AutoDLMonitor
             }
             if (_closing || _navigationId != e.NavigationId)
                 return;
-            _status.Text = result == "\"applied\""
-                ? "已预选 Miniconda3 · CUDA 11.8 · Ubuntu 22.04 · 不扩容。请核对后确认租用。"
-                : result == "\"unavailable\""
-                    ? "此主机暂无指定镜像，请手动选择镜像并核对扩容设置。"
-                    : "请手动核对 Miniconda3、CUDA 11.8、Ubuntu 22.04 和扩容设置。";
+            switch (result == null ? null : result.Status)
+            {
+                case "applied":
+                    _status.Text = "已预选 " + _preset.Description(result.ExpansionGb) + "。请核对后确认租用。";
+                    break;
+                case "unavailable":
+                    _status.Text = "此主机暂无指定镜像，请手动选择镜像并核对扩容设置。";
+                    break;
+                case "diskUnavailable":
+                    _status.Text = result.MinGb.HasValue && result.MaxGb.HasValue
+                        ? "此主机的扩容范围为 " + result.MinGb + "–" + result.MaxGb + " GB。目标低于下限，请手动选择。"
+                        : "无法自动设置扩容，请在租用页核对可扩容范围和费用。";
+                    break;
+                default:
+                    _status.Text = "请手动核对镜像、CUDA 版本和扩容设置。";
+                    break;
+            }
         }
 
         private bool IsRentalPage(string address)

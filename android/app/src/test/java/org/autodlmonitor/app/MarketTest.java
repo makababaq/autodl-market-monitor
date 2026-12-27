@@ -62,6 +62,37 @@ public class MarketTest {
         assertEquals(4, stocks.get(0).idle);
     }
 
+    @Test public void loadsBaseImagesWithoutDependingOnAMachine() throws Exception {
+        JSONArray images = new JSONArray().put(payload("label", "PyTorch"));
+        MarketClient client = new MarketClient((method, path, authorization, query) -> {
+            assertEquals("POST", method);
+            assertEquals("/image/all", path);
+            assertEquals(AUTHORIZATION, authorization);
+            assertEquals(0, query.optJSONArray("cpu_arch").length());
+            assertEquals(0, query.optJSONArray("chip_corp").length());
+            return images;
+        });
+        assertSame(images, client.getRentalImages(AUTHORIZATION));
+    }
+
+    @Test public void rentalPresetRoundTripsAndRejectsInvalidSettings() throws Exception {
+        JSONArray image = new JSONArray(Arrays.asList("PyTorch", "2.1.2", "3.10(ubuntu22.04)", "12.1"));
+        JSONObject saved = payload("image", image, "expansionGb", 120);
+        RentalPreset preset = RentalPreset.parse(saved.toString());
+        assertEquals(image.toString(), preset.json().getJSONArray("image").toString());
+        assertEquals(120, preset.json().getInt("expansionGb"));
+        assertTrue(preset.description().contains("扩容 120 GB"));
+        assertTrue(preset.description(40).contains("主机上限 40 GB，目标 120 GB"));
+        assertTrue(preset.description(0).contains("不扩容"));
+        assertEquals(120, preset.json().getInt("expansionGb"));
+        assertEquals(0, RentalPreset.DEFAULT.json().getInt("expansionGb"));
+        assertNull(RentalPreset.parse(null));
+        assertNull(RentalPreset.parse("invalid"));
+        assertNull(RentalPreset.parse(saved.put("expansionGb", -1).toString()));
+        assertNull(RentalPreset.parse(saved.put("expansionGb", 1.5).toString()));
+        assertNull(RentalPreset.parse(saved.put("expansionGb", 0).put("image", new JSONArray()).toString()));
+    }
+
     @Test public void computesPaygPriceForMembershipAndFallbacks() {
         JSONArray levels = new JSONArray()
                 .put(payload("level_name", "normal_user", "discounted_price", "1800"))
@@ -103,24 +134,37 @@ public class MarketTest {
         assertEquals("https://www.autodl.com/create/public-a/gpu/1/payg", offers.get(1).rentalUrl());
     }
 
+    @Test public void readsPerMachineExpansionLimitInWholeGb() throws Exception {
+        JSONObject host = machine("gpu", "RTX 4090", 1, 1200);
+        assertNull(MarketClient.parseOffer(host, null).maxExpansionGb);
+        host.put("max_data_disk_expand_size", 350L * (1L << 30) + 1234);
+        assertEquals(Long.valueOf(350), MarketClient.parseOffer(host, null).maxExpansionGb);
+        host.put("max_data_disk_expand_size", 0);
+        assertEquals(Long.valueOf(0), MarketClient.parseOffer(host, null).maxExpansionGb);
+        host.put("max_data_disk_expand_size", -1);
+        assertNull(MarketClient.parseOffer(host, null).maxExpansionGb);
+    }
+
     @Test public void recordsAvailabilityPricesAndRejectsStaleRental() throws Exception {
         Region region = region();
         List<Stock> raw = Collections.singletonList(new Stock("CPU-close-HT", 8, 20));
         Map<String, Long> models = new LinkedHashMap<>();
         models.put("CPU-close-HT", 0L);
         Catalog catalog = new Catalog(Collections.singletonList(region), models);
-        Offer offer = new Offer("cpu", "测试主机", "CPU-close-HT", "public-a", 3, 8, 750L);
+        Offer offer = new Offer("cpu", "测试主机", "CPU-close-HT", "public-a", 3, 8, 750L, 300L);
         MonitorState state = new MonitorState();
         state.apply(Collections.singletonList(new RegionPoll(region, raw, Collections.singletonList(offer), null, true)));
         JSONObject first = state.json(catalog);
         assertEquals(1, state.countCurrent());
         assertEquals(1, first.getJSONArray("events").length());
         assertEquals(3, first.getJSONArray("events").getJSONObject(0).getLong("idle"));
+        assertEquals(300, first.getJSONArray("rows").getJSONObject(0).getJSONArray("offers")
+                .getJSONObject(0).getLong("maxExpansionGb"));
         assertNull(state.findCurrentOffer("cpu", 700));
         assertEquals(offer, state.findCurrentOffer("cpu", 750));
         state.apply(Collections.singletonList(new RegionPoll(region, raw, Collections.singletonList(offer), null, true)));
         assertEquals(1, state.json(catalog).getJSONArray("events").length());
-        Offer cheaper = new Offer("cpu", "测试主机", "CPU-close-HT", "public-a", 3, 8, 600L);
+        Offer cheaper = new Offer("cpu", "测试主机", "CPU-close-HT", "public-a", 3, 8, 600L, 300L);
         state.apply(Collections.singletonList(new RegionPoll(region, raw, Collections.singletonList(cheaper), null, true)));
         assertEquals(2, state.json(catalog).getJSONArray("events").length());
         assertEquals(cheaper, state.findCurrentOffer("cpu", 700));

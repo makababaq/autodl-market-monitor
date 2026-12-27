@@ -13,7 +13,7 @@ public class AvailabilityAlertsTest {
     private final Region region = new Region("district", "测试地区");
 
     private Offer offer(String id, String model, int idle, Long price) {
-        return new Offer(id, id, model, "district-a", idle, 10, price);
+        return new Offer(id, id, model, "district-a", idle, 10, price, null);
     }
 
     private RegionPoll poll(int cpuIdle, Offer... offers) {

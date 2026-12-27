@@ -121,7 +121,8 @@ final class MonitorState {
                     JSONArray offers = new JSONArray();
                     for (Offer offer : poll.offersFor(stock.model)) {
                         offers.put(payload("id", offer.machineId, "alias", offer.alias, "idle", offer.idle,
-                                "total", offer.total, "priceMilli", nullable(offer.hourlyMilli)));
+                                "total", offer.total, "priceMilli", nullable(offer.hourlyMilli),
+                                "maxExpansionGb", nullable(offer.maxExpansionGb)));
                     }
                     rows.put(payload("regionId", region.id, "region", region.name, "model", stock.model,
                             "cpu", isCpu(stock.model), "memoryBytes", catalog.memoryByModel.getOrDefault(stock.model, 0L),

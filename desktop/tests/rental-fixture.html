@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <div class="needExpand" role="switch" aria-checked="true">需要扩容</div>
-<div class="disk-size"><input value="100"></div>
+<div class="disk-size"><input value="100" min="0" max="500"></div>
 <div class="radio">
   <label><input type="radio" name="image" value="basicImage">基础镜像</label>
   <label><input type="radio" name="image" value="customImage" checked>我的镜像</label>
@@ -18,10 +18,16 @@
   const disk = document.querySelector('.needExpand');
   window.orderClicks = 0;
   document.getElementById('order').onclick = () => window.orderClicks++;
+  if (location.search === '?limit') document.querySelector('.disk-size input').max = 50;
+  if (location.search === '?minimum') document.querySelector('.disk-size input').min = 150;
+  if (location.search === '?unknown') document.querySelector('.disk-size input').removeAttribute('max');
   disk.onclick = () => {
-    disk.setAttribute('aria-checked', 'false');
-    document.querySelector('.disk-size')?.remove();
+    const enabled = disk.getAttribute('aria-checked') === 'false';
+    disk.setAttribute('aria-checked', String(enabled));
+    if (enabled) disk.insertAdjacentHTML('afterend', '<div class="disk-size"><input min="0" max="500"></div>');
+    else document.querySelector('.disk-size')?.remove();
   };
+  if (location.search === '?off') disk.click();
   document.querySelector('[value="basicImage"]').onchange = () => {
     document.querySelector('.basic-image').hidden = false;
   };
@@ -32,7 +38,7 @@
   field.onclick = () => showOptions(popup.hidden);
   const cuda = location.search === '?missing' ? ['11.6', '12.1'] : ['11.6', '11.8', '12.1'];
   const images = {
-    PyTorch: { '2.1.2': { '3.10(ubuntu22.04)': ['11.8'] } },
+    PyTorch: { '2.1.2': { '3.10(ubuntu22.04)': location.search === '?missing' ? ['11.8'] : ['11.8', '12.1'] } },
     Miniconda: { conda3: { '3.8(ubuntu20.04)': ['11.8'], '3.10(ubuntu22.04)': cuda } }
   };
   function showMenu(options, path) {

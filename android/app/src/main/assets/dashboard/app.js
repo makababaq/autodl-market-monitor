@@ -215,7 +215,9 @@
     list.replaceChildren(...item.offers.map(offer => {
       const machine = element('div', null, 'machine');
       const name = element('div');
-      name.append(element('b', offer.alias), element('p', `${offer.id} · 空闲 ${offer.idle} / ${offer.total}`));
+      const range = offer.maxExpansionGb == null ? '扩容上限待确认'
+        : offer.maxExpansionGb === 0 ? '不可扩容' : `可扩容 0–${offer.maxExpansionGb} GB`;
+      name.append(element('b', offer.alias), element('p', `${offer.id} · 空闲 ${offer.idle} / ${offer.total} · ${range}`));
       machine.append(name,
         element('div', offer.priceMilli === null ? '待确认' : `¥${price(offer.priceMilli)}/时`, 'machine-price'),
         button('去租用', () => rent(offer.id), 'primary'));
@@ -315,6 +317,7 @@
 
   function render(next) {
     snapshot = next;
+    $('rentalSummary').textContent = next.rentalSummary || '';
     if (!filtersRestored) {
       const filters = next.filters || {};
       renderOptions(filters.model || '', filters.region || '');
@@ -357,9 +360,30 @@
   $('backgroundSettings').addEventListener('click', () => native('backgroundSettings'));
   $('manual').addEventListener('click', () => native('manualAuthorization'));
   $('openMarket').addEventListener('click', () => native('openMarket'));
+  const rentalDialog = $('rentalDialog');
+  $('rentalSettings').addEventListener('click', () => {
+    const frame = document.createElement('iframe');
+    frame.title = '租用环境';
+    frame.src = 'rental-settings.html';
+    rentalDialog.replaceChildren(frame);
+    rentalDialog.showModal();
+  });
+  rentalDialog.addEventListener('close', () => rentalDialog.replaceChildren());
+  window.addEventListener('message', event => {
+    if (!rentalDialog.open || event.origin !== location.origin ||
+        event.source !== rentalDialog.firstElementChild?.contentWindow) return;
+    const message = event.data;
+    if (!message) return;
+    if (message.type === 'load') native('loadRentalSettings');
+    else if (message.type === 'save') native('saveRentalSettings', JSON.stringify(message.preset));
+    else if (message.type === 'close') rentalDialog.close();
+  });
+  function rentalSettings(message) {
+    if (rentalDialog.open) rentalDialog.firstElementChild.contentWindow.postMessage(message, location.origin);
+  }
   $('closeMachines').addEventListener('click', () => $('machineDialog').close());
   $('machineDialog').addEventListener('close', () => { activeDialog = null; });
 
-  window.monitor = { render, clock };
+  window.monitor = { render, clock, rentalSettings };
   native('ready');
 })();

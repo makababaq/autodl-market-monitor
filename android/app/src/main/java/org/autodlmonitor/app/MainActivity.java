@@ -1,5 +1,6 @@
 package org.autodlmonitor.app;
 
+import static org.autodlmonitor.app.MarketClient.payload;
 import static org.autodlmonitor.app.MarketData.*;
 
 import android.Manifest;
@@ -51,6 +52,7 @@ public final class MainActivity extends Activity {
     private boolean pendingPermissionStart;
     private boolean pendingResumeStart;
     private int pendingLoginAction;
+    private int rentalSettingsRequest;
 
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
@@ -102,7 +104,7 @@ public final class MainActivity extends Activity {
                 String mime = name.endsWith(".css") ? "text/css" : name.endsWith(".js")
                         ? "application/javascript" : "text/html";
                 try {
-                    InputStream input = getAssets().open("dashboard/" + name);
+                    InputStream input = getAssets().open("rental-settings.html".equals(name) ? name : "dashboard/" + name);
                     return new WebResourceResponse(mime, "UTF-8", input);
                 } catch (Exception ex) {
                     return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found",
@@ -127,7 +129,8 @@ public final class MainActivity extends Activity {
         if (!"https".equals(uri.getScheme()) || !DASHBOARD_HOST.equals(uri.getHost())
                 || uri.getUserInfo() != null || (uri.getPort() != -1 && uri.getPort() != 443)) return false;
         String path = uri.getPath();
-        return "/index.html".equals(path) || "/styles.css".equals(path) || "/app.js".equals(path);
+        return "/index.html".equals(path) || "/styles.css".equals(path) || "/app.js".equals(path)
+                || "/rental-settings.html".equals(path);
     }
 
     public final class DashboardBridge {
@@ -164,6 +167,12 @@ public final class MainActivity extends Activity {
         }
         @JavascriptInterface public void backgroundSettings() {
             ui.post(MainActivity.this::showBackgroundSettings);
+        }
+        @JavascriptInterface public void loadRentalSettings() {
+            ui.post(MainActivity.this::loadRentalSettings);
+        }
+        @JavascriptInterface public void saveRentalSettings(String value) {
+            ui.post(() -> sendRentalSettings(payload("type", engine.saveRentalPreset(value) ? "saved" : "error")));
         }
         @JavascriptInterface public void rent(String machineId, long maximumMilli) {
             ui.post(() -> openRental(machineId, maximumMilli));
@@ -300,6 +309,22 @@ public final class MainActivity extends Activity {
             dialog.dismiss();
         }));
         dialog.show();
+    }
+
+    private void loadRentalSettings() {
+        int request = ++rentalSettingsRequest;
+        boolean loading = engine.loggedIn();
+        sendRentalSettings(payload("type", "init", "preset", engine.rentalPreset().json(),
+                "defaults", RentalPreset.DEFAULT.json(), "loading", loading));
+        if (loading) engine.loadRentalImages(images -> {
+            if (request == rentalSettingsRequest) sendRentalSettings(payload("type", "catalog", "images", images));
+        });
+    }
+
+    private void sendRentalSettings(JSONObject message) {
+        if (destroyed || !dashboardReady) return;
+        dashboard.evaluateJavascript("window.monitor&&window.monitor.rentalSettings(JSON.parse("
+                + JSONObject.quote(message.toString()) + "))", null);
     }
 
     private void openRental(String id, long maximumMilli) {

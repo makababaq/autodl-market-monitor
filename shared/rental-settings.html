@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+  <title>租用环境</title>
+  <style>
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: 0;
+      padding: 22px 24px;
+      font: 14px/1.5 system-ui, "Microsoft YaHei UI", sans-serif;
+      color: #1d2a3b;
+      background: white;
+    }
+    h1 { font-size: 20px; margin: 0; }
+    p { margin: 4px 0 0; color: #586d83; font-size: 13px; }
+    form { margin-top: 18px; }
+    label { display: block; font-weight: 600; margin: 12px 0 5px; }
+    select, input, button {
+      font: inherit;
+      color: inherit;
+      min-height: 44px;
+      background: #f8fafc;
+      padding: 8px 11px;
+      border: 1px solid #cbd8e4;
+      border-radius: 7px;
+    }
+    input, select { width: 100%; }
+    input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid #04745b; outline-offset: 2px; }
+    .pair { display: grid; gap: 12px; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+    .size { position: relative; }
+    .size input { padding-right: 48px; }
+    .size span { position: absolute; right: 13px; top: 12px; color: #586d83; pointer-events: none; }
+    .actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 20px; }
+    button { cursor: pointer; font-weight: 600; }
+    button:disabled { opacity: .5; }
+    #reset { margin-right: auto; background: none; color: #04745b; border-color: transparent; }
+    #save { min-width: 92px; color: #fff; background: #04745b; border-color: #04745b; }
+    #error { color: #aa312a; margin-top: 10px; }
+    @media (max-width: 400px) {
+      body { padding: 16px; }
+      .pair { grid-template-columns: minmax(0, 1fr); gap: 0; }
+      .actions { gap: 6px; }
+      button { padding: 7px 9px; }
+      #save { min-width: 72px; }
+    }
+  </style>
+</head>
+<body>
+  <h1>租用环境</h1>
+  <p>保存到本机，下次点击「去租用」时自动预选。</p>
+  <form id="settings">
+    <label for="image">基础镜像</label>
+    <select id="image" disabled></select>
+    <p id="catalogStatus" role="status"></p>
+    <div id="choices" class="pair">
+      <div><label for="system">Python / 系统</label><select id="system"></select></div>
+      <div><label for="cuda">CUDA 版本</label><select id="cuda"></select></div>
+    </div>
+    <div id="custom" hidden>
+      <div class="pair">
+        <div><label for="framework">框架名称</label><input id="framework" placeholder="PyTorch" maxlength="64"></div>
+        <div><label for="version">框架版本</label><input id="version" placeholder="2.1.2" maxlength="64"></div>
+      </div>
+      <div class="pair">
+        <div><label for="python">Python / 系统</label><input id="python" placeholder="3.10(ubuntu22.04)" maxlength="64"></div>
+        <div><label for="customCuda">CUDA 版本</label><input id="customCuda" placeholder="11.8" maxlength="64"></div>
+      </div>
+    </div>
+    <label for="expansion">数据盘扩容目标</label>
+    <div class="size">
+      <input type="number" id="expansion" min="0" max="2147483647" step="1" inputmode="numeric" required>
+      <span>GB</span>
+    </div>
+    <p>0 为不扩容。超过主机上限时按上限预选，实际费用请在租用页核对。</p>
+    <p id="error" role="alert" hidden></p>
+    <div class="actions">
+      <button type="button" id="reset" disabled>恢复默认</button>
+      <button type="button" id="cancel">取消</button>
+      <button type="submit" id="save" disabled>保存</button>
+    </div>
+  </form>
+  <script>
+    'use strict';
+    const $ = id => document.getElementById(id);
+    const host = window.chrome?.webview;
+    const fields = ['framework', 'version', 'python', 'customCuda'];
+    const commonImages = [
+      ['Miniconda', 'conda3', '3.10(ubuntu22.04)', '11.8'],
+      ['Miniconda', 'conda3', '3.10(ubuntu22.04)', '12.1'],
+      ['Miniconda', 'conda3', '3.8(ubuntu20.04)', '11.6'],
+      ['PyTorch', '2.0.0', '3.8(ubuntu20.04)', '11.8'],
+      ['PyTorch', '2.1.2', '3.10(ubuntu22.04)', '11.8'],
+      ['TensorFlow', '2.9.0', '3.8(ubuntu20.04)', '11.2'],
+      ['TensorRT', '8.5.1', '3.8(ubuntu20.04)', '11.8']
+    ];
+    let defaults, saved, images;
+
+    function send(type, preset) {
+      const message = { type, preset };
+      if (host) host.postMessage(message);
+      else window.parent.postMessage(message, location.origin);
+    }
+
+    function validLabel(label) {
+      return label && label.length <= 64 && !/[\/\x00-\x1f\x7f-\x9f]/.test(label);
+    }
+
+    function readCatalog(nodes, path = []) {
+      if (!Array.isArray(nodes)) return [];
+      const result = [];
+      for (const node of nodes) {
+        if (!node || node.disabled) continue;
+        const label = String(node.label ?? node.label_name?.v ?? '').trim();
+        if (!validLabel(label)) continue;
+        const next = [...path, label];
+        if (next.length === 4) result.push(next);
+        else result.push(...readCatalog(node.children, next));
+      }
+      return result;
+    }
+
+    function imageKey(path) { return JSON.stringify(path.slice(0, 2)); }
+    function imageTitle(path) {
+      return path[0] === 'Miniconda' && path[1] === 'conda3' ? 'Miniconda3' : path[0] + ' ' + path[1];
+    }
+    function systemTitle(label) {
+      if (/^ubuntu\s*\d+\.\d+$/i.test(label)) return label + ' · Python 自动';
+      return label.replace(/^(\d+\.\d+(?:\.\d+)?)\s*\(ubuntu\s*([\d.]+)\)$/i, 'Python $1 · Ubuntu $2');
+    }
+    function options(id, choices, preferred) {
+      const select = $(id);
+      select.replaceChildren(...Array.from(choices, ([value, text]) => new Option(text, value)));
+      if (choices.has(preferred)) select.value = preferred;
+    }
+    function updateCuda(preferred) {
+      const choices = new Map();
+      const system = $('system').value.toLowerCase().replace(/\s/g, '');
+      for (const path of images) {
+        const auto = system.startsWith('ubuntu') && path[2].toLowerCase().replace(/[\s()（）]/g, '').endsWith(system);
+        if (imageKey(path) === $('image').value && (path[2] === $('system').value || auto)) {
+          choices.set(path[3], /^\d/.test(path[3]) ? 'CUDA ' + path[3] : path[3]);
+        }
+      }
+      options('cuda', choices, preferred);
+    }
+    function updateSystem(system, cuda) {
+      const manual = $('image').value === 'custom';
+      $('custom').hidden = !manual;
+      $('choices').hidden = manual;
+      if (manual) return;
+      const choices = new Map();
+      for (const path of images) {
+        if (imageKey(path) === $('image').value) choices.set(path[2], systemTitle(path[2]));
+      }
+      options('system', choices, system);
+      updateCuda(cuda);
+    }
+    function showImages(list, selected) {
+      // Keep the saved path selectable even when the catalog has changed or the device is offline.
+      images = [defaults.image, ...list, saved.image, selected];
+      const choices = new Map(images.map(path => [imageKey(path), imageTitle(path)]));
+      choices.set('custom', '手动填写镜像…');
+      options('image', choices, imageKey(selected));
+      updateSystem(selected[2], selected[3]);
+    }
+    function currentImage() {
+      if ($('image').value === 'custom') return fields.map(id => $(id).value.trim());
+      return [...JSON.parse($('image').value), $('system').value, $('cuda').value];
+    }
+    function receive(message) {
+      if (message.type === 'init') {
+        defaults = message.defaults;
+        saved = message.preset;
+        showImages(commonImages, saved.image);
+        $('expansion').value = saved.expansionGb;
+        $('image').disabled = $('save').disabled = $('reset').disabled = false;
+        $('catalogStatus').textContent = message.loading ? '正在读取 AutoDL 镜像…' : '登录后可加载 AutoDL 镜像列表。';
+      } else if (message.type === 'catalog') {
+        const list = readCatalog(message.images);
+        $('catalogStatus').textContent = list.length ? '已加载 AutoDL 镜像列表。' : '暂时无法读取列表，可选常用镜像或手动填写。';
+        if (list.length) {
+          const manual = $('image').value === 'custom';
+          showImages(list, manual ? saved.image : currentImage());
+          if (manual) {
+            $('image').value = 'custom';
+            updateSystem();
+          }
+        }
+      } else if (message.type === 'saved') {
+        send('close');
+      } else if (message.type === 'error') {
+        $('save').disabled = false;
+        $('error').textContent = '保存失败，请核对配置和本机存储后重试。';
+        $('error').hidden = false;
+      }
+    }
+
+    $('image').onchange = () => updateSystem($('system').value, $('cuda').value);
+    $('system').onchange = () => updateCuda($('cuda').value);
+    $('reset').onclick = () => {
+      $('image').value = imageKey(defaults.image);
+      updateSystem(defaults.image[2], defaults.image[3]);
+      $('expansion').value = defaults.expansionGb;
+      $('error').hidden = true;
+    };
+    $('cancel').onclick = () => send('close');
+    $('settings').onsubmit = event => {
+      event.preventDefault();
+      const image = currentImage();
+      const expansionGb = $('expansion').valueAsNumber;
+      if (!image.every(validLabel) || !Number.isInteger(expansionGb) || expansionGb < 0) {
+        $('error').textContent = '请填写完整的镜像信息和非负整数扩容大小。';
+        $('error').hidden = false;
+        return;
+      }
+      $('save').disabled = true;
+      $('error').hidden = true;
+      send('save', { image, expansionGb });
+    };
+    document.addEventListener('keydown', event => { if (event.key === 'Escape') send('close'); });
+    if (host) host.addEventListener('message', event => receive(event.data));
+    else window.addEventListener('message', event => {
+      if (event.source === window.parent && event.origin === location.origin) receive(event.data);
+    });
+    send('load');
+  </script>
+</body>
+</html>

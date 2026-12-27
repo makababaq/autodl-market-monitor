@@ -23,6 +23,7 @@ namespace AutoDLMonitor
             _sessionFile = Path.Combine(directory, "session.dat");
         }
 
+        public string DataFolder { get { return _directory; } }
         public string BrowserDataFolder { get { return Path.Combine(_directory, "WebView2"); } }
 
         public string Load()
