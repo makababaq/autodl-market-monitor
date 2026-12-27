@@ -358,7 +358,7 @@ final class MarketClient {
                 connection.setRequestMethod(method);
                 connection.setRequestProperty("Accept", "application/json");
                 connection.setRequestProperty("Referer", OfficialUrls.MARKET);
-                connection.setRequestProperty("User-Agent", "AutoDLMarketMonitor-Android/1.4");
+                connection.setRequestProperty("User-Agent", "AutoDLMarketMonitor-Android/1.5");
                 if (authorization != null) connection.setRequestProperty("Authorization", authorization);
                 if (payload != null) {
                     byte[] bytes = payload.toString().getBytes(StandardCharsets.UTF_8);

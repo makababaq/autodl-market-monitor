@@ -2,6 +2,7 @@ package org.autodlmonitor.app;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
@@ -25,6 +26,8 @@ import org.json.JSONObject;
 import org.json.JSONTokener;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Map;
@@ -37,6 +40,7 @@ public final class AutoDlWebActivity extends Activity {
     static final String TARGET = "target";
     private static final int NAVY = Color.rgb(22, 36, 54);
     private static final String LOGIN_GUIDANCE = "请在 AutoDL 官方页面完成手机号或密码登录，成功后自动返回。";
+    private static final String PRESET_STATUS = "window.__autoDlRentalPreset && window.__autoDlRentalPreset.status";
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService validator = Executors.newSingleThreadExecutor();
@@ -46,6 +50,8 @@ public final class AutoDlWebActivity extends Activity {
     private boolean closed;
     private boolean accepted;
     private boolean validating;
+    private boolean rentalLoadFailed;
+    private int rentalNavigation;
     private String target;
     private String lastChecked;
     private String pending;
@@ -119,7 +125,7 @@ public final class AutoDlWebActivity extends Activity {
         shell.addView(browser, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
 
         status = new TextView(this);
-        status.setText(loginMode ? LOGIN_GUIDANCE : "请在 AutoDL 页面核对实时价格和镜像后确认租用。");
+        status.setText(loginMode ? LOGIN_GUIDANCE : getString(R.string.rental_opening));
         status.setTextSize(13);
         status.setTextColor(Color.rgb(29, 42, 59));
         status.setBackgroundColor(Color.rgb(243, 246, 249));
@@ -148,6 +154,14 @@ public final class AutoDlWebActivity extends Activity {
         settings.setSafeBrowsingEnabled(true);
         browser.setWebChromeClient(new WebChromeClient());
         browser.setWebViewClient(new WebViewClient() {
+            @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                if (!loginMode) {
+                    rentalNavigation++;
+                    rentalLoadFailed = false;
+                    status.setText(R.string.rental_opening);
+                }
+            }
+
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 if (!request.isForMainFrame()) return false;
                 String address = request.getUrl().toString();
@@ -174,10 +188,19 @@ public final class AutoDlWebActivity extends Activity {
 
             @Override public void onPageFinished(WebView view, String url) {
                 if (loginMode) inspectSession();
+                else if (!closed && !rentalLoadFailed && isTargetPage(url) && isTargetPage(view.getUrl())) {
+                    prepareRental();
+                } else if (!closed && !rentalLoadFailed && !OfficialUrls.LOCAL_SESSION.equals(url)) {
+                    status.setText(R.string.rental_review);
+                }
             }
 
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (request.isForMainFrame()) status.setText(R.string.web_load_failed);
+                if (request.isForMainFrame()) {
+                    rentalLoadFailed = true;
+                    rentalNavigation++;
+                    status.setText(R.string.web_load_failed);
+                }
             }
         });
     }
@@ -235,6 +258,46 @@ public final class AutoDlWebActivity extends Activity {
     private void openRental() {
         if (AppSession.get() == null) browser.loadUrl(target);
         else browser.loadUrl(OfficialUrls.LOCAL_SESSION);
+    }
+
+    private boolean isTargetPage(String address) {
+        if (!OfficialUrls.isRental(address)) return false;
+        String path = Uri.parse(address).getEncodedPath();
+        String expected = Uri.parse(target).getEncodedPath();
+        return expected.equals(path) || (expected + "/").equals(path);
+    }
+
+    private void prepareRental() {
+        final int navigation = ++rentalNavigation;
+        status.setText(R.string.rental_preparing);
+        StringBuilder script = new StringBuilder();
+        try (InputStreamReader reader = new InputStreamReader(getAssets().open("rental-preset.js"), StandardCharsets.UTF_8)) {
+            char[] buffer = new char[2048];
+            int count;
+            while ((count = reader.read(buffer)) != -1) script.append(buffer, 0, count);
+        } catch (IOException ex) {
+            status.setText(R.string.rental_manual);
+            return;
+        }
+        script.append('(').append(jsQuote(Uri.parse(target).getEncodedPath())).append(')');
+        browser.evaluateJavascript(script.toString(), value -> showPresetResult(navigation, 0, value));
+    }
+
+    private void showPresetResult(int navigation, int attempt, String result) {
+        if (closed || rentalNavigation != navigation || !isTargetPage(browser.getUrl())) return;
+        if ("\"pending\"".equals(result) && attempt < 80) {
+            ui.postDelayed(() -> {
+                if (!closed && rentalNavigation == navigation && isTargetPage(browser.getUrl())) {
+                    browser.evaluateJavascript(PRESET_STATUS, value -> showPresetResult(navigation, attempt + 1, value));
+                }
+            }, 200);
+        } else if ("\"applied\"".equals(result)) {
+            status.setText(R.string.rental_applied);
+        } else if ("\"unavailable\"".equals(result)) {
+            status.setText(R.string.rental_unavailable);
+        } else {
+            status.setText(R.string.rental_manual);
+        }
     }
 
     private WebResourceResponse localSessionResponse() {

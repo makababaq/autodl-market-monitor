@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<div class="needExpand" role="switch" aria-checked="true">需要扩容</div>
+<div class="disk-size"><input value="100"></div>
+<div class="radio">
+  <label><input type="radio" name="image" value="basicImage">基础镜像</label>
+  <label><input type="radio" name="image" value="customImage" checked>我的镜像</label>
+</div>
+<div class="basic-image" hidden>
+  <div class="el-cascader" aria-describedby="images"><input readonly></div>
+</div>
+<div id="images" class="el-cascader__dropdown cascadeHeight" hidden aria-hidden="true"></div>
+<button id="order">立即创建</button>
+<script>
+  const field = document.querySelector('.basic-image input');
+  const popup = document.getElementById('images');
+  const disk = document.querySelector('.needExpand');
+  window.orderClicks = 0;
+  document.getElementById('order').onclick = () => window.orderClicks++;
+  disk.onclick = () => {
+    disk.setAttribute('aria-checked', 'false');
+    document.querySelector('.disk-size')?.remove();
+  };
+  document.querySelector('[value="basicImage"]').onchange = () => {
+    document.querySelector('.basic-image').hidden = false;
+  };
+  function showOptions(open) {
+    popup.hidden = !open;
+    popup.setAttribute('aria-hidden', String(!open));
+  }
+  field.onclick = () => showOptions(popup.hidden);
+  const cuda = location.search === '?missing' ? ['11.6', '12.1'] : ['11.6', '11.8', '12.1'];
+  const images = {
+    PyTorch: { '2.1.2': { '3.10(ubuntu22.04)': ['11.8'] } },
+    Miniconda: { conda3: { '3.8(ubuntu20.04)': ['11.8'], '3.10(ubuntu22.04)': cuda } }
+  };
+  function showMenu(options, path) {
+    const menu = document.createElement('div');
+    menu.className = 'el-cascader-menu';
+    for (const name of Array.isArray(options) ? options : Object.keys(options)) {
+      const node = document.createElement('div');
+      node.className = 'el-cascader-node';
+      const label = document.createElement('span');
+      label.className = 'el-cascader-node__label';
+      label.textContent = name;
+      node.append(label);
+      node.onclick = () => {
+        const next = [...path, name];
+        if (Array.isArray(options)) {
+          field.value = next.join(' / ');
+          showOptions(false);
+          return;
+        }
+        while (menu.nextElementSibling) menu.nextElementSibling.remove();
+        for (const item of menu.children) item.classList.remove('in-active-path');
+        node.classList.add('in-active-path');
+        showMenu(options[name], next);
+      };
+      menu.append(node);
+    }
+    popup.append(menu);
+  }
+  setTimeout(() => showMenu(images, []), 250);
+</script>
+</html>

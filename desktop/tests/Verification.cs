@@ -567,6 +567,7 @@ namespace AutoDLMonitor
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             string directory = NewTestDirectory();
+            byte[] fixture = File.ReadAllBytes(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "tests", "rental-fixture.html"));
             var offer = new MachineOffer("fixture-machine", "fixture", "RTX 4090", "west-B", 1, 4, 1.4m);
             var streams = new List<MemoryStream>();
             Exception failure = null;
@@ -595,8 +596,8 @@ namespace AutoDLMonitor
                             if (request.Request.Method != "GET")
                                 orderSent = true;
 
-                            var stream = new MemoryStream(Encoding.UTF8.GetBytes(
-                                "<!doctype html><html><body>Local rental page fixture</body></html>"));
+                            var stream = new MemoryStream(request.Request.Uri.StartsWith(offer.RentalUrl, StringComparison.Ordinal)
+                                ? fixture : new byte[0]);
                             streams.Add(stream);
                             request.Response = web.Environment.CreateWebResourceResponse(stream, 200, "OK",
                                 "Content-Type: text/html; charset=utf-8");
@@ -620,6 +621,19 @@ namespace AutoDLMonitor
                                     await Task.Delay(100);
                             }
                             Check(restored, "The rental page should reuse the account session within the official browser.");
+                            var status = Find<Label>(form, "rentalStatus");
+                            await WaitUntil(() => status.Text.Contains("已预选"));
+                            Check(await browser.CoreWebView2.ExecuteScriptAsync(
+                                "document.querySelector('[value=basicImage]').checked && " +
+                                "document.querySelector('.basic-image input').value === 'Miniconda / conda3 / 3.10(ubuntu22.04) / 11.8' && " +
+                                "document.querySelector('.needExpand').getAttribute('aria-checked') === 'false' && " +
+                                "!document.querySelector('.disk-size') && window.orderClicks === 0") == "true",
+                                "The rental preset must select the exact image and leave disk expansion off without clicking the order button.");
+                            browser.CoreWebView2.Navigate(offer.RentalUrl + "?missing");
+                            await WaitUntil(() => status.Text.Contains("暂无指定镜像"));
+                            Check(await browser.CoreWebView2.ExecuteScriptAsync(
+                                "document.querySelector('.basic-image input').value === '' && window.orderClicks === 0") == "true",
+                                "An unavailable image must never select an incompatible CUDA or Ubuntu version.");
                             Check(!orderSent, "Opening the rental page must not submit a purchase.");
                             Check(!offer.RentalUrl.Contains("fixture-token"), "The authorization must not be placed in the URL.");
                         }
@@ -643,7 +657,7 @@ namespace AutoDLMonitor
             }
             if (failure != null)
                 throw failure;
-            Console.WriteLine("Rental page verification passed (machine-specific URL, automatic session restore, manual order confirmation).");
+            Console.WriteLine("Rental page verification passed (session restore, exact image, no expansion, unavailable image, manual confirmation).");
         }
 
         private static void RemoveTestBrowserDirectory(string directory)

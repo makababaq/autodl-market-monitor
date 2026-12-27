@@ -4,4 +4,10 @@
     <string name="web_load_failed">AutoDL 页面加载失败，可点击刷新。</string>
     <string name="login_validating">正在验证 AutoDL 登录状态…</string>
     <string name="login_validation_failed">%1$s。请完成登录或点击刷新。</string>
+    <string name="rental_opening">正在打开 AutoDL 官方租用页面…</string>
+    <string name="rental_review">请在 AutoDL 页面核对实时价格和镜像后确认租用。</string>
+    <string name="rental_preparing">正在预选 Miniconda3 · CUDA 11.8 · Ubuntu 22.04 · 不扩容…</string>
+    <string name="rental_applied">已预选 Miniconda3 · CUDA 11.8 · Ubuntu 22.04 · 不扩容。请核对后确认租用。</string>
+    <string name="rental_unavailable">此主机暂无指定镜像，请手动选择镜像并核对扩容设置。</string>
+    <string name="rental_manual">请手动核对 Miniconda3、CUDA 11.8、Ubuntu 22.04 和扩容设置。</string>
 </resources>

@@ -14,6 +14,7 @@ $sources += Join-Path $PSScriptRoot 'Verification.cs'
 $core = Join-Path $project 'Microsoft.Web.WebView2.Core.dll'
 $forms = Join-Path $project 'Microsoft.Web.WebView2.WinForms.dll'
 $loader = Join-Path $project 'WebView2Loader.dll'
+$preset = Join-Path (Split-Path -Parent $project) 'shared\rental-preset.js'
 if ((-not (Test-Path -LiteralPath $core)) -or (-not (Test-Path -LiteralPath $forms)) -or (-not (Test-Path -LiteralPath $loader))) {
     & (Join-Path $project 'fetch-webview2.ps1')
 }
@@ -23,7 +24,7 @@ try {
     & $compiler /nologo /target:exe /platform:x64 /main:AutoDLMonitor.Verification /codepage:65001 `
         /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll `
         /reference:System.Net.Http.dll /reference:System.Web.Extensions.dll /reference:System.Security.dll `
-        "/reference:$core" "/reference:$forms" "/out:$output" $sources
+        "/reference:$core" "/reference:$forms" "/resource:$preset,AutoDLMonitor.RentalPreset.js" "/out:$output" $sources
     if ($LASTEXITCODE -ne 0) {
         throw 'Verification compilation failed.'
     }

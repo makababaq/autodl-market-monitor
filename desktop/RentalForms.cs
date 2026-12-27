@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
@@ -125,19 +126,23 @@ namespace AutoDLMonitor
 
     internal sealed class RentalPageForm : Form
     {
+        private const string PresetStatus = "window.__autoDlRentalPreset && window.__autoDlRentalPreset.status";
         private readonly MachineOffer _offer;
+        private readonly string _rentalPath;
         private readonly string _authorization;
         private readonly string _browserDataFolder;
         private readonly WebView2 _browser;
         private readonly Label _status;
         private readonly Button _reload;
         private string _bootstrapId;
+        private ulong _navigationId;
         private bool _closing;
         private bool _initializing;
 
         public RentalPageForm(MachineOffer offer, string regionName, string authorization, string browserDataFolder)
         {
             _offer = offer;
+            _rentalPath = new Uri(offer.RentalUrl).AbsolutePath;
             _authorization = authorization;
             _browserDataFolder = browserDataFolder;
             Text = "AutoDL 租用 · " + offer.Model;
@@ -194,8 +199,10 @@ namespace AutoDLMonitor
             layout.Controls.Add(_browser, 0, 1);
             _status = new Label
             {
+                Name = "rentalStatus",
                 Text = "正在打开 AutoDL 官方租用页面…",
                 Dock = DockStyle.Fill,
+                AutoEllipsis = true,
                 Padding = new Padding(10, 0, 0, 0),
                 TextAlign = ContentAlignment.MiddleLeft
             };
@@ -239,6 +246,8 @@ namespace AutoDLMonitor
                 {
                     if (!AutoDLLoginForm.IsOfficialOrigin(e.Uri) && e.Uri != "about:blank")
                         e.Cancel = true;
+                    else
+                        _navigationId = e.NavigationId;
                 };
                 web.NewWindowRequested += delegate(object sender, CoreWebView2NewWindowRequestedEventArgs e)
                 {
@@ -269,9 +278,9 @@ namespace AutoDLMonitor
             }
         }
 
-        private void NavigationCompleted(object sender, CoreWebView2NavigationCompletedEventArgs e)
+        private async void NavigationCompleted(object sender, CoreWebView2NavigationCompletedEventArgs e)
         {
-            if (_closing)
+            if (_closing || _navigationId != e.NavigationId)
                 return;
             CoreWebView2 web = _browser.CoreWebView2;
             if (_bootstrapId != null && AutoDLLoginForm.IsOfficialOrigin(web.Source))
@@ -279,9 +288,52 @@ namespace AutoDLMonitor
                 web.RemoveScriptToExecuteOnDocumentCreated(_bootstrapId);
                 _bootstrapId = null;
             }
-            _status.Text = e.IsSuccess
-                ? "请在 AutoDL 页面核对实时价格、主机与镜像后确认租用。"
-                : "租用页加载失败，请重新加载或在浏览器打开。";
+            if (!e.IsSuccess)
+            {
+                _status.Text = "租用页加载失败，请重新加载或在浏览器打开。";
+                return;
+            }
+            if (!IsRentalPage(web.Source))
+            {
+                _status.Text = "请在 AutoDL 页面核对实时价格、主机与镜像后确认租用。";
+                return;
+            }
+
+            _status.Text = "正在预选 Miniconda3 · CUDA 11.8 · Ubuntu 22.04 · 不扩容…";
+            string result = null;
+            try
+            {
+                string script;
+                using (var stream = typeof(RentalPageForm).Assembly.GetManifestResourceStream("AutoDLMonitor.RentalPreset.js"))
+                using (var reader = new StreamReader(stream))
+                    script = reader.ReadToEnd();
+                result = await web.ExecuteScriptAsync(script + "(" + new JavaScriptSerializer().Serialize(_rentalPath) + ")");
+                for (int i = 0; i < 80 && result == "\"pending\""; i++)
+                {
+                    await Task.Delay(200);
+                    if (_closing || _navigationId != e.NavigationId || !IsRentalPage(web.Source))
+                        return;
+                    result = await web.ExecuteScriptAsync(PresetStatus);
+                }
+            }
+            catch (Exception)
+            {
+                result = null;
+            }
+            if (_closing || _navigationId != e.NavigationId)
+                return;
+            _status.Text = result == "\"applied\""
+                ? "已预选 Miniconda3 · CUDA 11.8 · Ubuntu 22.04 · 不扩容。请核对后确认租用。"
+                : result == "\"unavailable\""
+                    ? "此主机暂无指定镜像，请手动选择镜像并核对扩容设置。"
+                    : "请手动核对 Miniconda3、CUDA 11.8、Ubuntu 22.04 和扩容设置。";
+        }
+
+        private bool IsRentalPage(string address)
+        {
+            Uri uri;
+            return AutoDLLoginForm.IsOfficialOrigin(address) && Uri.TryCreate(address, UriKind.Absolute, out uri) &&
+                uri.AbsolutePath.TrimEnd('/') == _rentalPath;
         }
 
         internal static string SessionBootstrap(string authorization)
